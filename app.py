@@ -377,16 +377,19 @@ def delay_rate_by(df, col):
     return out
 
 
-def get_api_key(sidebar_value):
-    if sidebar_value and sidebar_value.strip():
-        return sidebar_value.strip()
+def get_api_key():
+    """Read GROQ_API_KEY from Streamlit secrets, falling back to the environment."""
+
+    def clean(value):
+        return str(value).strip().strip('"').strip("'").strip() if value else ""
+
     try:
-        secret = st.secrets["GROQ_API_KEY"]
+        secret = clean(st.secrets["GROQ_API_KEY"])
         if secret:
-            return str(secret)
+            return secret
     except Exception:
         pass
-    return os.getenv("GROQ_API_KEY", "")
+    return clean(os.getenv("GROQ_API_KEY", ""))
 
 
 def build_system_prompt(df, bundle):
@@ -481,13 +484,6 @@ with st.sidebar:
     max_date = df_all["Timestamp"].max().date()
     date_range = st.date_input("Date range", value=(min_date, max_date), min_value=min_date, max_value=max_date)
 
-    st.divider()
-    st.header("AI Assistant Access")
-    api_key_input = st.text_input(
-        "GROQ_API_KEY",
-        type="password",
-        help="Optional if GROQ_API_KEY is set in Streamlit secrets or as an environment variable.",
-    )
 
 if isinstance(date_range, (tuple, list)) and len(date_range) == 2:
     start_date, end_date = date_range
@@ -1150,7 +1146,7 @@ with tab5:
         "Answers are grounded in the live dataset metrics, top delay drivers and Champion Model performance shown in this dashboard."
     )
 
-    api_key = get_api_key(api_key_input)
+    api_key = get_api_key()
 
     if "chat_messages" not in st.session_state:
         st.session_state.chat_messages = []
@@ -1171,8 +1167,8 @@ with tab5:
 
     if not api_key:
         st.info(
-            "Enter a Groq API key in the sidebar, or set GROQ_API_KEY in Streamlit secrets or as an environment variable, "
-            "to enable the assistant."
+            "Set GROQ_API_KEY in Streamlit secrets (.streamlit/secrets.toml, or the app settings on Streamlit Cloud) "
+            "or as an environment variable to enable the assistant."
         )
 
     for msg in st.session_state.chat_messages:
@@ -1190,7 +1186,7 @@ with tab5:
 
         with st.chat_message("assistant"):
             if not api_key:
-                reply = "The assistant is not configured. Add a valid Groq API key in the sidebar to receive answers."
+                reply = "The assistant is not configured. Set GROQ_API_KEY in Streamlit secrets or as an environment variable."
                 st.warning(reply)
             else:
                 try:
@@ -1213,13 +1209,22 @@ with tab5:
                 except Exception as exc:
                     text = str(exc)
                     lowered = text.lower()
-                    if "401" in text or "invalid api key" in lowered or "authentication" in lowered:
-                        reply = "The Groq API key was rejected. Check that it is valid and has not expired."
-                    elif "429" in text or "rate" in lowered:
+                    kind = type(exc).__name__
+                    if "401" in text or "invalid api key" in lowered or "authentication" in kind.lower():
+                        reply = "The Groq API key was rejected. Check that it is valid, has no extra characters, and has not expired."
+                    elif "429" in text or "ratelimit" in kind.lower():
                         reply = "The Groq service is rate limiting requests. Wait a moment and try again."
+                    elif "model" in lowered and ("not found" in lowered or "decommission" in lowered or "404" in text):
+                        reply = "The configured Groq model is unavailable for this key. See the technical detail below."
+                    elif "proxies" in lowered or "unexpected keyword" in lowered:
+                        reply = "The installed groq and httpx versions are incompatible. Upgrade with: pip install -U groq httpx"
+                    elif "connection" in kind.lower() or "timeout" in kind.lower():
+                        reply = "The assistant could not reach the Groq service. Check the network connection and try again."
                     else:
-                        reply = "The assistant could not complete the request. Check your connection and API key, then try again."
+                        reply = "The assistant could not complete the request. See the technical detail below."
                     st.error(reply)
+                    with st.expander("Technical detail"):
+                        st.code(f"{kind}: {text[:600]}")
         st.session_state.chat_messages.append({"role": "assistant", "content": reply})
 
     if st.session_state.chat_messages:
