@@ -1196,7 +1196,7 @@ with tab5:
                     history = st.session_state.chat_messages[-10:]
                     with st.spinner("Analyzing"):
                         completion = client.chat.completions.create(
-                            model="llama-3.3-70b-versatile",
+                            model="openai/gpt-oss-120b",
                             messages=[{"role": "system", "content": build_system_prompt(df_all, bundle)}] + history,
                             temperature=0.3,
                             max_tokens=700,
